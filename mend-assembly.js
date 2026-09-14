@@ -134,14 +134,18 @@ const bounds = () => {
 bounds();
 const f = d => {
   const mm = +d.precipitation_sum || 0,
-    p = +d.precipitation_probability_max || 0;
+    p = +d.precipitation_probability_max || 0,
+    feelsMax = Number.isFinite(+d.apparent_temperature_max) ? +d.apparent_temperature_max : +d.temperature_2m_max,
+    feelsMin = Number.isFinite(+d.apparent_temperature_min) ? +d.apparent_temperature_min : +d.temperature_2m_min;
   return {
     rain: p >= 45 || mm >= 2,
     heavy: p >= 75 || mm >= 10,
-    heat: +d.temperature_2m_max >= 31,
+    heat: feelsMax >= 31,
     wind: +d.wind_speed_10m_max >= 35,
-    cold: +d.temperature_2m_min <= 11,
-    uv: +d.uv_index_max >= 7
+    cold: feelsMin <= 11,
+    uv: +d.uv_index_max >= 7,
+    feelsMax,
+    feelsMin
   }
 };
 const fmt = (x, o) => new Date(`${x}T12:00`).toLocaleDateString(undefined, o);
@@ -179,15 +183,22 @@ function fail(t, c) {
   show('error')
 }
 
-function advice(d, x) {
-  const a = [];
-  if (x.heavy) a.push('Significant rain: have an indoor backup');
-  if (x.heat) a.push('work outside early; bring plenty of water');
-  if (x.rain && !x.heavy) a.push('raincoats will earn their place');
-  if (x.wind) a.push('favour sheltered stops and secure hats');
-  if (x.cold) a.push('begin with a warm layer');
-  if (x.uv) a.push('use sunscreen and shade at midday');
-  return a.length ? a.join(' · ') : 'Clear enough for an easy outdoor day.'
+function advice(d, x, index) {
+  const actualMax = Math.round(d.temperature_2m_max),
+    actualMin = Math.round(d.temperature_2m_min),
+    range = actualMax - actualMin;
+  if (x.heavy && x.heat) return 'Hot and very wet: keep the main plans indoors and carry water for the humid spells.';
+  if (x.heavy && x.cold) return 'A cold, wet day: choose indoor stops and bring waterproof layers for short walks between them.';
+  if (x.heavy) return index % 2 ? 'Persistent rain: make this an indoor-first day and keep a dry change of clothes close.' : 'Heavy rain is likely: plan a flexible indoor day and pack proper rain protection.';
+  if (x.heat && x.rain) return 'Warm but showery: schedule outdoor time early, then keep a nearby indoor option.';
+  if (x.heat) return range >= 12 ? `Hotter by afternoon (${actualMin}° to ${actualMax}°C): start outside early and carry water.` : 'Hot through the day: choose shade, drink often, and keep the hardest walking for morning.';
+  if (x.rain && x.wind) return 'Wet and windy: favour sheltered routes, secure hats, and keep raincoats handy.';
+  if (x.rain) return index % 2 ? 'Showers are possible: raincoats and a short indoor backup will keep plans moving.' : 'A damp day: keep the itinerary flexible and put waterproof layers within reach.';
+  if (x.cold && x.uv) return `Cool start, bright finish (${actualMin}° to ${actualMax}°C): layer up, then keep sun protection handy.`;
+  if (x.cold) return range >= 10 ? `A chilly start (${actualMin}°C): use warm layers that can come off as the day warms.` : 'Cool conditions: begin with a warm layer and plan comfortable outdoor stops.';
+  if (x.wind) return 'Breezy conditions: choose sheltered stops and secure hats and loose layers.';
+  if (x.uv) return 'A good outdoor day: use sunscreen and shade around midday.';
+  return index % 2 ? 'A steady day for outdoor plans with no major weather obstacle.' : 'Comfortable conditions: the day should work well for an easy outdoor itinerary.';
 }
 
 function icon(x) {
@@ -218,7 +229,7 @@ async function weather(p) {
       timezone: 'auto',
       start_date: trip.start,
       end_date: trip.end,
-      daily: 'temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,uv_index_max,wind_speed_10m_max'
+      daily: 'temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_probability_max,precipitation_sum,uv_index_max,wind_speed_10m_max'
     }),
     r = await fetch(`https://api.open-meteo.com/v1/forecast?${q}`);
   if (!r.ok) throw Error('The forecast service did not respond.');
@@ -238,11 +249,11 @@ function draw(p, days) {
   $('dates').textContent = `${fmt(days[0].time,{month:'short',day:'numeric'})} — ${fmt(days.at(-1).time,{month:'short',day:'numeric'})}`;
   const list = $('days');
   list.innerHTML = '';
-  days.forEach(d => {
+  days.forEach((d, index) => {
     const x = f(d),
       e = document.createElement('article');
     e.className = `day ${x.heavy||x.heat?'caution':''}`;
-    e.innerHTML = `<div class="day-date"><strong>${fmt(d.time,{weekday:'short'})}</strong><small>${fmt(d.time,{month:'short',day:'numeric'})}</small></div><div class="signal" role="img" aria-label="Weather signal">${icon(x)}</div><p>${advice(d,x)}</p><div class="metrics"><span>${Math.round(d.temperature_2m_max)}° / ${Math.round(d.temperature_2m_min)}°</span><span>${Math.round(d.precipitation_probability_max||0)}% rain</span><span>${Math.round(d.wind_speed_10m_max||0)} km/h</span></div>`;
+    e.innerHTML = `<div class="day-date"><strong>${fmt(d.time,{weekday:'short'})}</strong><small>${fmt(d.time,{month:'short',day:'numeric'})}</small></div><div class="signal" role="img" aria-label="Weather signal">${icon(x)}</div><p>${advice(d,x,index)}</p><div class="metrics"><span>${Math.round(d.temperature_2m_max)}° / ${Math.round(d.temperature_2m_min)}° actual</span><span>${Math.round(x.feelsMax)}° / ${Math.round(x.feelsMin)}° feels like</span><span>${Math.round(d.precipitation_probability_max||0)}% rain</span><span>${Math.round(d.wind_speed_10m_max||0)} km/h</span></div>`;
     list.append(e)
   });
   const bag = $('packing');
